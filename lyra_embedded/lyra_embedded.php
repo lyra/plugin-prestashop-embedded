@@ -362,7 +362,8 @@ class Lyra_Embedded extends PaymentModule
                     ]
                 );
 
-                $this->addJs('lyraEmbedded.js');
+                // Output the script here: on OPC the JS files are already rendered when this hook runs.
+                $html .= '<script src="' . $this->_path . 'views/js/lyraEmbedded.js?v=' . $this->version . '"></script>' . "\n";
                 $this->addCss('lyraEmbedded.css');
             }
 
@@ -389,11 +390,15 @@ class Lyra_Embedded extends PaymentModule
      */
     public function hookDisplayCustomerAccount($params)
     {
-        $url = Context::getContext()->link->getModuleLink($this->name, 'wallet', [], true);
+        $context = Context::getContext();
+        $url = $context->link->getModuleLink($this->name, 'wallet', [], true);
 
         $this->context->smarty->assign(
             [
-                'front_controller' => $url
+                'front_controller' => $url,
+                'lyra_hummingbird_theme' => version_compare(_PS_VERSION_, '1.7', '>=')
+                    && ($context->shop->theme->get('name') === 'hummingbird'
+                        || $context->shop->theme->get('parent') === 'hummingbird'),
             ]
         );
 
@@ -450,6 +455,31 @@ class Lyra_Embedded extends PaymentModule
     }
 
     /**
+     * Check whether the step is the one-page checkout step of ps_onepagecheckout.
+     *
+     * @param mixed $step
+     * @return bool
+     */
+    private function isOnePageCheckoutStep($step)
+    {
+        return $step instanceof \PrestaShop\Module\PsOnePageCheckout\Checkout\CheckoutOnePageStep;
+    }
+
+    /**
+     * Check whether the controller is a front controller of ps_onepagecheckout
+     * (its AJAX endpoints build the payment methods list).
+     *
+     * @param mixed $controller
+     * @return bool
+     */
+    private function isOnePageCheckoutController($controller)
+    {
+        return $controller instanceof ModuleFrontController
+            && $controller->module instanceof Module
+            && $controller->module->name === 'ps_onepagecheckout';
+    }
+
+    /**
      * Payment function, display payment form in PrestaShop 1.7 and higher.
      *
      * @param array $params
@@ -461,11 +491,11 @@ class Lyra_Embedded extends PaymentModule
         if ($controller instanceof OrderController) {
             $checkoutProcess = $this->getCheckoutProcess($controller);
             $currentStep = $checkoutProcess ? $this->getCurrentCheckoutStep($checkoutProcess) : null;
-            if (! $currentStep instanceof CheckoutPaymentStep) {
-                // Do not create form token until payment step.
+            // Do not create form token until payment step.
+            if (! $currentStep instanceof CheckoutPaymentStep && ! $this->isOnePageCheckoutStep($currentStep)) {
                 return;
             }
-        } else {
+        } elseif (! $this->isOnePageCheckoutController($controller)) {
             return;
         }
 

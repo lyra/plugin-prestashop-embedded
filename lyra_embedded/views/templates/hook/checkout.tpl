@@ -19,7 +19,7 @@
             if (this.checked) {
                 lyraManageConfirmationButtonDisplay();
             } else {
-                $("#payment-confirmation").removeClass('lyra-hide-element');
+                $(lyraGetConfirmationSelector()).removeClass('lyra-hide-element');
             }
         });
 
@@ -62,7 +62,15 @@
                 var match = id && id.match(/payment-option-(\d+)/);
                 if (match && match.length > 1) {
                     var paymentOptionId = match[1];
-                    $('#payment-option-' + paymentOptionId).prop("checked", true);
+
+                    // Dispatch a native change event after PrestaShop core payment init.
+                    setTimeout(function() {
+                        var paymentOption = document.getElementById('payment-option-' + paymentOptionId);
+                        if (paymentOption) {
+                            paymentOption.checked = true;
+                            paymentOption.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    }, 0);
                 }
             }
         }
@@ -80,9 +88,9 @@
 
         var currentOptionId = $("input[type='radio'][name='payment-option']:checked").attr('id');
         if (($("#" + currentOptionId + "-additional-information").find("#lyra-rest-wrapper").length > 0) && (noToken == false)) {
-            $("#payment-confirmation").addClass('lyra-hide-element');
+            $(lyraGetConfirmationSelector()).addClass('lyra-hide-element');
         } else {
-            $("#payment-confirmation").removeClass('lyra-hide-element');
+            $(lyraGetConfirmationSelector()).removeClass('lyra-hide-element');
         }
     };
 </script>

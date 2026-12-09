@@ -12,6 +12,7 @@ if (! defined('_PS_VERSION_')) {
     exit;
 }
 
+use Lyranetwork\LyraEmbedded\Sdk\Form\Api as LyraApi;
 use Lyranetwork\LyraEmbedded\Sdk\Rest\Api as LyraRest;
 use Lyranetwork\LyraEmbedded\Utility\Tools as LyraTools;
 use Lyranetwork\LyraEmbedded\Utility\RestHelper as LyraRestHelper;
@@ -85,9 +86,23 @@ class LyraEmbeddedAdminController extends ModuleAdminController
      */
     private function getWidgetToken($model)
     {
+        $psDefaultCurrency = new Currency((int) Configuration::get('PS_CURRENCY_DEFAULT'));
+        if ($psDefaultCurrency && $psDefaultCurrency->iso_code) {
+            $currencyIso = $psDefaultCurrency->iso_code;
+        } else {
+            $currencyIso = $model['wsData']['currency'] ?? '';
+        }
+
+        $whiteLabel = $model['payzenWhiteLabel'] ?? '';
+        if ($whiteLabel && ($whiteLabel == 'EU')) {
+            $whiteLabel = '';
+        }
+
+        $currency = LyraApi::findCurrencyByAlphaCode($currencyIso, $whiteLabel);
+
         $params = [
             "amount" => $model['wsData']['amount'],
-            "currency" => $model['wsData']['currency'],
+            "currency" => $currency ? $currency->getAlpha3() : '',
             "orderId" => "myOrderId-999999",
             "formAction" => $model['wsData']['formAction'],
             "customer" => [
@@ -96,8 +111,6 @@ class LyraEmbeddedAdminController extends ModuleAdminController
             ],
             "contrib" => LyraTools::getContrib()
         ];
-
-        $whiteLabel = $model['payzenWhiteLabel'] ?? null;
 
         try {
             $client = new LyraRest(

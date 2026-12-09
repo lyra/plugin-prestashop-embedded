@@ -14,6 +14,12 @@
 var LYRA_LAST_CART = false;
 var LYRA_CREATE_ORDER = true;
 
+var lyraGetConfirmationSelector = function() {
+    return $('#opc-payment-confirmation').length > 0
+        ? '#opc-payment-confirmation'
+        : '#payment-confirmation';
+};
+
 $(function() {
     setTimeout(function() {
         $('.lyra .kr-payment-button').click(function(e) {
@@ -29,6 +35,29 @@ $(function() {
             await lyraRestoreCart();
         }
     });
+
+    // OPC replaces the payment HTML on each refresh, so the Smartform must be rendered again.
+    if (typeof prestashop !== 'undefined' && typeof prestashop.on === 'function') {
+        prestashop.on('opcPaymentMethodsUpdated', async function() {
+            if (! document.querySelector('#opc-payment-methods #lyra-rest-wrapper .kr-smart-form')) {
+                return;
+            }
+
+            if (typeof KR === 'undefined' || typeof KR.renderElements !== 'function') {
+                return;
+            }
+
+            try {
+                if (! document.querySelector('#opc-payment-methods #lyra-rest-wrapper .kr-smart-form iframe')) {
+                    await KR.renderElements();
+                }
+
+                await lyraRefreshToken(false);
+            } catch (error) {
+                console.error('Lyra Smartform initialization failed.', error);
+            }
+        });
+    }
 });
 
 var lyraRestoreCart = async function() {
@@ -48,11 +77,12 @@ var lyraRestoreCart = async function() {
             }
 
             LYRA_LAST_CART = false;
+            LYRA_CREATE_ORDER = true;
         }
     });
 };
 
-var lyraRefreshToken = async function() {
+var lyraRefreshToken = async function(createOrder = true) {
     return new Promise((resolve, reject) => {
         $.ajax({
             type: 'POST',
@@ -61,23 +91,58 @@ var lyraRefreshToken = async function() {
             cache: false,
             data: {
                 'action': 'refreshToken',
+                'createOrder': createOrder ? '1' : '0',
             },
             success: function(json) {
-                var response = JSON.parse(json);
+                var response;
+                try {
+                    response = JSON.parse(json);
+                } catch (error) {
+                    reject(error);
 
-                if (response.token) {
-                    LYRA_CREATE_ORDER = false;
+                    return;
+                }
 
-                    if (response.lastCart) {
-                        LYRA_LAST_CART = response.lastCart;
+                if (! response || typeof response !== 'object') {
+                    reject(new Error('Invalid token response.'));
+
+                    return;
+                }
+
+                if (response.status === 'error' || response.error) {
+                    if (response.redirectUrl) {
+                        window.location.href = response.redirectUrl;
                     }
 
+                    reject(response);
+
+                    return;
+                }
+
+                if (! response.token) {
+                    reject(response);
+
+                    return;
+                }
+
+                // Order already exists once the token has been created from an order.
+                LYRA_CREATE_ORDER = ! createOrder;
+
+                if (response.lastCart) {
+                    LYRA_LAST_CART = response.lastCart;
+                }
+
+                try {
                     KR.setFormConfig({ formToken: response.token }).then(
                         function(v) {
                             KR = v.KR;
                             resolve(response);
-                        }
+                        },
+
+                        reject
                     );
+                } catch (error) {
+                    reject(error);
                 }
             },
             error: function(error) {
@@ -131,24 +196,43 @@ var lyraCanProceed = async function(paymentMethod, action) {
         // Expanded card form is selected, let's check form validity.
         try {
             await KR.validateForm();
-            await lyraRefreshToken();
-
-            return true;
         } catch(v) {
             console.log(v);
 
-            return v.result.doOnError();
+            if (v && v.result && typeof v.result.doOnError === 'function') {
+                return v.result.doOnError();
+            }
+
+            return lyraHandleFailure(paymentMethod);
         }
-    } else {
+    }
+
+    try {
         await lyraRefreshToken();
 
         return true;
+    } catch (error) {
+        console.log(error);
+
+        return lyraHandleFailure(paymentMethod);
     }
+};
+
+// Display a generic error, restore payment buttons and cancel the payment.
+var lyraHandleFailure = function(paymentMethod) {
+    $('.kr-payment-button').removeAttr('disabled');
+    if (paymentMethod && paymentMethod !== 'CARDS') {
+        $('button.kr-method-label.kr-' + paymentMethod.toLowerCase()).removeAttr('disabled');
+    }
+
+    $('.lyra .kr-form-error').html('<span style="color: red;"><span>' + lyraTranslate('ORDER_ERROR') + '</span></span>');
+
+    return false;
 };
 
 var lyraCheckTermsAndConditions = function() {
     var approvedConditions = ($('input[name*="conditions_to_approve\"]:checked').length == $('input[name*="conditions_to_approve\"]').length);
-    if (! approvedConditions || $("#payment-confirmation button.btn").prop('disabled')) {
+    if (! approvedConditions || $(lyraGetConfirmationSelector() + " button.btn").prop('disabled')) {
        return false;
     }
 
@@ -170,26 +254,32 @@ var lyraTranslate = function(code) {
 
 var LYRA_ERROR_MESSAGES = {
     fr: {
-        CLIENT_312: 'Veuillez vous assurer que vous avez accepté les conditions générales de vente.'
+        CLIENT_312: 'Veuillez vous assurer que vous avez accepté les conditions générales de vente.',
+        ORDER_ERROR: 'Une erreur est survenue lors de la préparation du paiement. Veuillez réessayer.'
     },
 
     en: {
-        CLIENT_312: 'Please make sure you have accepted the terms and conditions.'
+        CLIENT_312: 'Please make sure you have accepted the terms and conditions.',
+        ORDER_ERROR: 'An error occurred while preparing the payment. Please try again.'
     },
 
     de: {
-        CLIENT_312: 'Bitte akzeptieren Sie unsere Allgemeinen Geschäftsbedingungen.'
+        CLIENT_312: 'Bitte akzeptieren Sie unsere Allgemeinen Geschäftsbedingungen.',
+        ORDER_ERROR: 'Bei der Vorbereitung der Zahlung ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.'
     },
 
     es: {
-        CLIENT_312: 'Es necesario aceptar los términos y condiciones al final de la página para poder proceder con el pago.'
+        CLIENT_312: 'Es necesario aceptar los términos y condiciones al final de la página para poder proceder con el pago.',
+        ORDER_ERROR: 'Se ha producido un error al preparar el pago. Por favor, inténtelo de nuevo.'
     },
 
     br: {
-        CLIENT_312: 'Certifique-se que aceitou os termos e as condições.'
+        CLIENT_312: 'Certifique-se que aceitou os termos e as condições.',
+        ORDER_ERROR: 'Ocorreu um erro ao preparar o pagamento. Por favor, tente novamente.'
     },
 
     pt: {
-        CLIENT_312: 'Certifique-se que aceitou os termos e as condições.'
+        CLIENT_312: 'Certifique-se que aceitou os termos e as condições.',
+        ORDER_ERROR: 'Ocorreu um erro ao preparar o pagamento. Por favor, tente novamente.'
     }
 };

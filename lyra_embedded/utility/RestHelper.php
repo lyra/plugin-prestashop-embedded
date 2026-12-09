@@ -110,7 +110,7 @@ class RestHelper
      * @param array<string, string> $data  POST data containing kr-answer, kr-hash and kr-hash-algorithm.
      * @param bool                  $isIpn True when validating a server-to-server IPN (uses private key),
      *                                     false for a browser return (uses SHA key).
-     * @return bool True when the computed hash matches the received hash.
+     * @return bool True when the key is not empty and the computed hash matches the received hash.
      */
     public static function checkHash($data, $isIpn = true)
     {
@@ -123,12 +123,24 @@ class RestHelper
             return false;
         }
 
+        if (! isset($data['kr-hash']) || ! is_string($data['kr-hash'])) {
+            LyraTools::getLogger()->logError('Missing or invalid response hash.');
+
+            return false;
+        }
+
         $krAnswer = str_replace('\/', '/', $data['kr-answer']);
         $key = $isIpn ? self::getPrivateKey() : self::getShaKey();
 
+        if ($key === null || trim($key) === '') {
+            LyraTools::getLogger()->logError('Cannot verify response hash: signing key is null or empty.');
+
+            return false;
+        }
+
         $hash = hash_hmac('sha256', $krAnswer, $key);
 
-        return ($hash === $data['kr-hash']);
+        return hash_equals($hash, $data['kr-hash']);
     }
 
     /**
