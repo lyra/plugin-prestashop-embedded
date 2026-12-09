@@ -44,6 +44,10 @@ class Lyra_EmbeddedCheckoutModuleFrontController extends ModuleFrontController
                     );
                 }
 
+                if (Tools::getValue('createOrder', '1') === '0') {
+                    $this->getCartToken();
+                }
+
                 $this->getToken();
 
                 break;
@@ -83,6 +87,31 @@ class Lyra_EmbeddedCheckoutModuleFrontController extends ModuleFrontController
     }
 
     /**
+     * Retrieve a payment form token for the current cart without creating an order.
+     * Terminates the request with a JSON response.
+     *
+     * @return void
+     */
+    private function getCartToken()
+    {
+        $cart = $this->context->cart;
+
+        $payment = new PaymentHandler();
+        $token = $payment->getFormToken($cart);
+
+        if (! empty($token)) {
+            $json = ['token' => $token];
+        } else {
+            $json = [
+                'status' => 'error',
+                'message' => 'Error when creating form token.'
+            ];
+        }
+
+        $this->ajaxDie($json);
+    }
+
+    /**
      * Create a PrestaShop order from the current cart and retrieve a new payment form token.
      * Terminates the request with a JSON response.
      *
@@ -91,6 +120,25 @@ class Lyra_EmbeddedCheckoutModuleFrontController extends ModuleFrontController
     private function getToken()
     {
         $cart = $this->context->cart;
+
+        if (! Validate::isLoadedObject($cart)) {
+            LyraTools::getLogger()->logWarning('Cannot submit payment: cart not found.');
+            $this->ajaxDie([
+                'status' => 'error',
+                'message' => 'No cart found.'
+            ]);
+        }
+
+        $cart->getProducts(true);
+        if (! $cart->checkQuantities()) {
+            LyraTools::getLogger()->logWarning("Cart #{$cart->id} contains unavailable products or products with insufficient stock, redirect customer to cart.");
+            $this->context->cookie->id_cart = $cart->id;
+
+            $this->ajaxDie([
+                'status' => 'error',
+                'redirectUrl' => $this->context->link->getPageLink('cart', true, null, ['action' => 'show'])
+            ]);
+        }
 
         LyraTools::getLogger()->logInfo("Payment has been submitted, let's create order for cart #$cart->id.");
 
